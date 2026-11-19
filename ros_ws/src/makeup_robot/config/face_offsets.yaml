@@ -1,0 +1,37 @@
+# ============================================================================
+# Where the blush strokes go, relative to the FOREHEAD ArUco tag.
+#
+# Tag frame (OpenCV/ArUco convention, looking at the tag):
+#   x -> to the right in the camera image
+#   y -> up in the camera image
+#   z -> out of the tag, toward the camera
+# The mannequin's RIGHT cheek is on the LEFT of the image (negative x).
+#
+# HOW TO MEASURE (with the arm, most accurate):
+#   1. Launch makeup_bringup with run_routine:=false, check ar_marker_12 in RViz.
+#   2. Free-drive the brush tip to the start of the right-cheek stroke.
+#   3. ros2 run tf2_ros tf2_echo ar_marker_12 brush_tip   -> copy translation
+#   4. Repeat for the end of the stroke.
+# The left cheek is the right cheek mirrored across the tag's x axis.
+# ============================================================================
+
+tag_frame: ar_marker_12
+tag_id: 12
+
+right_cheek:
+  # Blush: sweep from the apple of the cheek up toward the temple.
+  start: [-0.045, -0.075, -0.030]     # MEASURE (meters, in tag frame)
+  end:   [-0.070, -0.050, -0.045]     # MEASURE
+
+mirror_left_from_right: true          # left = right with x negated
+# If the face isn't symmetric enough, set false and fill this in:
+left_cheek:
+  start: [0.045, -0.075, -0.030]
+  end:   [0.070, -0.050, -0.045]
+
+stroke:
+  n_waypoints: 6          # points along the stroke (including start/end)
+  press_depth: 0.003      # how far past the surface to push the brush tip (m)
+  approach_distance: 0.04 # start/finish this far off the surface (m)
+  normal_radius: 0.015    # radius of RealSense points used to fit each normal (m)
+  min_points: 20          # fewer points than this -> fail instead of guessing

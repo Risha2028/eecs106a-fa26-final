@@ -1,0 +1,52 @@
+# ============================================================================
+# Robot / tool geometry and routine settings.  ALL NUMBERS MARKED "MEASURE"
+# ARE PLACEHOLDERS -- measure them on the real setup before running the arm.
+# ============================================================================
+
+# --- RealSense mount (wrist-mounted, same as labs 5 and 7) -----------------
+# Transform wrist_3_link -> camera_depth_optical_frame, as a 4x4 matrix.
+# These are the values from our lab 5 (G in static_tf_transform.py).
+# static_tf.py converts this into wrist_3_link -> camera_link (the root of the
+# RealSense's own TF tree) so the depth AND color frames both connect.
+camera_optical_in_wrist:
+  - [1.0, 0.0, 0.0, -0.025]
+  - [0.0, 1.0, 0.0,  0.13]
+  - [0.0, 0.0, 1.0,  0.0]
+  - [0.0, 0.0, 0.0,  1.0]
+
+# --- Brush tip --------------------------------------------------------------
+# Position of the brush tip in wrist_3_link (meters). wrist_3_link's z axis
+# points out of the flange, along the gripper. Lab 5 gripper fingertips were
+# ~0.14 m out; add how far the brush sticks out past the fingers.
+brush_tip_in_wrist: [0.0, 0.0, 0.20]          # MEASURE
+
+# --- Force guardrail ---------------------------------------------------------
+# Abort a stroke if |force| at the tool exceeds this (N). The UR7e sensor is
+# noisy at the ~1-2 N level, so this is a SAFETY limit, not pressure control.
+max_contact_force: 8.0                         # tune: start low, raise if false trips
+force_topic: /force_torque_sensor_broadcaster/wrench
+zero_ft_service: /io_and_status_controller/zero_ftsensor
+
+# --- Speed ------------------------------------------------------------------
+# Strokes are slowed down by this factor (2.0 = half speed). Keep it high
+# until the routine has been tested in the air.
+stroke_slowdown: 3.0
+move_slowdown: 1.5
+
+# --- Joint configurations (radians) -----------------------------------------
+# Record each by free-driving the arm there and running:
+#   ros2 topic echo /joint_states --once
+# Order: shoulder_pan, shoulder_lift, elbow, wrist_1, wrist_2, wrist_3
+# NOTE: /joint_states may list joints in a different order -- match by name!
+joint_names: [shoulder_pan_joint, shoulder_lift_joint, elbow_joint,
+              wrist_1_joint, wrist_2_joint, wrist_3_joint]
+# Where the camera can see the forehead tag (null = use the pose at startup).
+look_joints: null                              # MEASURE (optional)
+# Brush just above the blush pan, and brush pressed into the blush.
+dab_above_joints: [0.0, -1.57, 1.57, -1.57, -1.57, 0.0]   # MEASURE
+dab_down_joints:  [0.0, -1.57, 1.57, -1.57, -1.57, 0.0]   # MEASURE
+
+# --- Routine ----------------------------------------------------------------
+strokes_per_side: 5
+dab_every_n_strokes: 5      # re-dab after this many strokes (5 = once per side)
+sides: [right, left]
