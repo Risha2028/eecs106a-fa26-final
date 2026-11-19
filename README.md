@@ -14,6 +14,7 @@ ros_ws/src/
   ros2_aruco_interfaces/
 labs_reference/        lab 3/5/7 code we copied from, NOT built (COLCON_IGNORE)
 docs/architecture.md   how the nodes fit together + what still needs measuring
+docs/mediapipe.md      MediaPipe install (pinned versions!), model download, testing
 ```
 
 ## Build
@@ -25,6 +26,8 @@ source install/setup.bash
 ```
 
 `build/`, `install/` and `log/` are in `.gitignore`. Everyone builds locally, never commit them.
+
+**One-time MediaPipe setup:** see `docs/mediapipe.md` (pinned pip install + model download). Without it, everything still runs and uses the forehead tag.
 
 ## Run (on the lab machine)
 

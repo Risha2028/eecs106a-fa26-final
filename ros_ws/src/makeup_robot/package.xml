@@ -20,6 +20,8 @@
   <exec_depend>trajectory_msgs</exec_depend>
   <exec_depend>tf2_ros</exec_depend>
   <exec_depend>visualization_msgs</exec_depend>
+  <exec_depend>message_filters</exec_depend>
+  <!-- mediapipe is installed with pip, not rosdep: see docs/mediapipe.md -->
   <exec_depend>makeup_interfaces</exec_depend>
   <exec_depend>ros2_aruco</exec_depend>
   <exec_depend>realsense2_camera</exec_depend>

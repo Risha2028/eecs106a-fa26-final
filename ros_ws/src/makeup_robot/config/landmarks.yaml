@@ -1,0 +1,33 @@
+# ============================================================================
+# MediaPipe face landmarks used to place the blush strokes.
+#
+# MediaPipe Face Landmarker returns 478 numbered points (0-477). Each number
+# is always the same spot on the face. Look them up on the official map:
+#   https://github.com/google-ai-edge/mediapipe/blob/master/mediapipe/modules/face_geometry/data/canonical_face_model_uv_visualization.png
+# and CHECK them on our mannequin with the debug image:
+#   ros2 run rqt_image_view rqt_image_view /face_landmarks/debug_image
+# (set label_all: true below to print every landmark number on the image).
+#
+# Each entry is a pair: [mannequin's RIGHT cheek, mannequin's LEFT cheek].
+# MediaPipe numbers are anatomical (in the canonical model 33/50/116 are on
+# the subject's right side), so this doesn't depend on how the camera is
+# turned. On the debug image the right-cheek labels are pink, left are orange.
+# ============================================================================
+
+# Checked against MediaPipe's canonical face model (canonical_face_model.obj):
+#   50/280  = cheek, just below the outer eye corners (upper apple of cheek)
+#   116/345 = outer cheekbone, toward the temples
+#   -> 50 -> 116 sweeps ~2.4 cm up and outward along the cheekbone.
+#   For a longer stroke starting lower/more forward, try 205/425 as the start.
+cheek_start: [50, 280]
+cheek_end:   [116, 345]
+nose_tip: 1                # published for debugging only
+
+model_path: ""             # "" = <makeup_robot share>/models/face_landmarker.task
+rate_hz: 5.0               # how often to run detection
+min_detection_confidence: 0.3   # lowered for a mannequin; raise if you get false faces
+min_presence_confidence: 0.3
+depth_window_px: 5         # median depth over this square around each landmark
+max_depth_m: 1.5           # ignore depth readings farther than this
+smoothing_frames: 5        # median of the last N detections (reduces jitter)
+label_all: false           # draw every landmark number on the debug image

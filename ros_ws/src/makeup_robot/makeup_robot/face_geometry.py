@@ -6,10 +6,13 @@ Service  /project_stroke  (makeup_interfaces/srv/ProjectStroke)
     request.side = "right" | "left"
     -> poses (brush_tip, base_link, start -> end) and an approach pose.
 
-How it works (stage 1, no ML / no meshing):
-  1. Stroke start/end are measured once relative to the forehead ArUco tag
-     (config/face_offsets.yaml). The left cheek mirrors the right.
-  2. The tag pose (from ros2_aruco) puts those points in base_link.
+How it works:
+  1+2. Stroke start/end in base_link come from one of two sources
+     (cheek_source in config/face_offsets.yaml, or the ROS parameter):
+       landmarks: MediaPipe face landmarks (face_landmarks node publishes
+                  face_<side>_cheek_start/_end TF frames). No hardcoded values.
+       tag:       measured offsets from the forehead ArUco tag; left = mirrored right.
+       auto:      landmarks if a face was seen in the last 2 s, else tag.
   3. For each point along the stroke, we take the RealSense points within
      `normal_radius` and fit a plane with PCA (SVD). The plane's normal is the
      face's surface normal there -- no CGAL needed.
@@ -20,8 +23,6 @@ How it works (stage 1, no ML / no meshing):
 Also publishes /stroke_markers (MarkerArray) so you can check the stroke in
 RViz BEFORE the arm moves.
 
-Stage 3 upgrade: replace step 1 with face landmarks (e.g. MediaPipe) found in
-the color image -- everything after that stays the same.
 """
 import numpy as np
 import rclpy
@@ -37,7 +38,7 @@ from visualization_msgs.msg import Marker, MarkerArray
 from makeup_interfaces.srv import ProjectStroke
 from makeup_robot.common import T_from_transform, load_config, make_T, pose_from_T
 
-TAG_MAX_AGE_SEC = 2.0   # refuse to plan from a tag pose older than this
+TAG_MAX_AGE_SEC = 2.0   # refuse to plan from a tag/landmark pose older than this
 
 
 class FaceGeometry(Node):
@@ -47,6 +48,11 @@ class FaceGeometry(Node):
         self.base_frame = 'base_link'
         self.cloud_topic = self.declare_parameter(
             'cloud_topic', '/camera/camera/depth/color/points').value
+        self.cheek_source = self.declare_parameter(
+            'cheek_source', self.cfg.get('cheek_source', 'auto')).value
+        if self.cheek_source not in ('landmarks', 'tag', 'auto'):
+            raise ValueError(
+                f'cheek_source must be landmarks, tag or auto, got {self.cheek_source}')
 
         self.tf_buffer = Buffer()
         self.tf_listener = TransformListener(self.tf_buffer, self)
@@ -55,7 +61,7 @@ class FaceGeometry(Node):
         self.create_subscription(PointCloud2, self.cloud_topic, self._cloud_cb, 1)
         self.marker_pub = self.create_publisher(MarkerArray, '/stroke_markers', 1)
         self.create_service(ProjectStroke, '/project_stroke', self._handle_project_stroke)
-        self.get_logger().info(f'face_geometry ready, tag frame = {self.cfg["tag_frame"]}')
+        self.get_logger().info(f'face_geometry ready, cheek_source = {self.cheek_source}')
 
     def _cloud_cb(self, msg):
         self.latest_cloud = msg
@@ -70,7 +76,7 @@ class FaceGeometry(Node):
             response.message = f'side must be "right" or "left", got "{request.side}"'
             return response
         try:
-            tip_Ts, approach_T = self.plan_stroke(side)
+            tip_Ts, approach_T, source = self.plan_stroke(side)
         except RuntimeError as e:
             response.message = str(e)
             self.get_logger().error(response.message)
@@ -82,7 +88,8 @@ class FaceGeometry(Node):
         response.poses.poses = [pose_from_T(T) for T in tip_Ts]
         response.approach = pose_from_T(approach_T)
         response.success = True
-        response.message = f'{side} stroke: {len(tip_Ts)} poses'
+        response.message = f'{side} stroke from {source}: {len(tip_Ts)} poses'
+        self.get_logger().info(response.message)
         self.publish_markers(tip_Ts, approach_T)
         return response
 
@@ -102,6 +109,29 @@ class FaceGeometry(Node):
             start, end = np.array(left['start']), np.array(left['end'])
         n = int(self.cfg['stroke']['n_waypoints'])
         return np.linspace(start, end, max(n, 2))
+
+    def stroke_points_from_landmarks(self, side):
+        """Start/end from the MediaPipe TF frames, interpolated, in base_link."""
+        a = self.lookup(self.base_frame, f'face_{side}_cheek_start', TAG_MAX_AGE_SEC)[:3, 3]
+        b = self.lookup(self.base_frame, f'face_{side}_cheek_end', TAG_MAX_AGE_SEC)[:3, 3]
+        n = int(self.cfg['stroke']['n_waypoints'])
+        return np.linspace(a, b, max(n, 2))
+
+    def stroke_points_from_tag(self, side):
+        T_base_tag = self.lookup(self.base_frame, self.cfg['tag_frame'], TAG_MAX_AGE_SEC)
+        pts_tag = self.stroke_points_in_tag(side)
+        return pts_tag @ T_base_tag[:3, :3].T + T_base_tag[:3, 3]
+
+    def stroke_points_in_base(self, side):
+        """Returns (points, source name), following cheek_source."""
+        if self.cheek_source in ('landmarks', 'auto'):
+            try:
+                return self.stroke_points_from_landmarks(side), 'landmarks'
+            except RuntimeError as e:
+                if self.cheek_source == 'landmarks':
+                    raise RuntimeError(f'No usable face landmarks: {e}')
+                self.get_logger().warn(f'No usable face landmarks ({e}); using the tag instead')
+        return self.stroke_points_from_tag(side), 'tag'
 
     def lookup(self, target, source, max_age=None):
         try:
@@ -128,9 +158,7 @@ class FaceGeometry(Node):
 
     def plan_stroke(self, side):
         sc = self.cfg['stroke']
-        T_base_tag = self.lookup(self.base_frame, self.cfg['tag_frame'], TAG_MAX_AGE_SEC)
-        pts_tag = self.stroke_points_in_tag(side)
-        pts_base = pts_tag @ T_base_tag[:3, :3].T + T_base_tag[:3, 3]
+        pts_base, source = self.stroke_points_in_base(side)
 
         cloud, camera_origin = self.cloud_in_base()
 
@@ -167,7 +195,7 @@ class FaceGeometry(Node):
 
         approach_T = tip_Ts[0].copy()
         approach_T[:3, 3] = surface_pts[0] + sc['approach_distance'] * normals[0]
-        return tip_Ts, approach_T
+        return tip_Ts, approach_T, source
 
     # ------------------------------------------------------------------
     # RViz

@@ -47,6 +47,25 @@ from ros2_aruco_interfaces.msg import ArucoMarkers
 from rcl_interfaces.msg import ParameterDescriptor, ParameterType
 from tf2_ros import TransformBroadcaster
 
+def detect_markers(image, dictionary, parameters):
+    """cv2.aruco.detectMarkers for old OpenCV, ArucoDetector for new OpenCV."""
+    if hasattr(cv2.aruco, "ArucoDetector"):
+        return cv2.aruco.ArucoDetector(dictionary, parameters).detectMarkers(image)
+    return cv2.aruco.detectMarkers(image, dictionary, parameters=parameters)
+
+
+def marker_pose(marker_corners, size, camera_matrix, dist_coeffs):
+    """Pose of one square marker with solvePnP (same result and corner order as
+    the old cv2.aruco.estimatePoseSingleMarkers, which newer OpenCV removed).
+    Returns rvec, tvec shaped (1, 3)."""
+    h = size / 2.0
+    obj = np.array([[-h, h, 0], [h, h, 0], [h, -h, 0], [-h, -h, 0]], dtype=np.float32)
+    img = np.asarray(marker_corners, dtype=np.float32).reshape(4, 2)
+    ok, rvec, tvec = cv2.solvePnP(obj, img, camera_matrix, dist_coeffs,
+                                  flags=cv2.SOLVEPNP_IPPE_SQUARE)
+    return rvec.reshape(1, 3), tvec.reshape(1, 3)
+
+
 def quaternion_from_matrix(matrix):
     """Return quaternion from rotation matrix.
 
@@ -199,8 +218,16 @@ class ArucoNode(rclpy.node.Node):
         self.intrinsic_mat = None
         self.distortion = None
 
-        self.aruco_dictionary = cv2.aruco.Dictionary_get(dictionary_id)
-        self.aruco_parameters = cv2.aruco.DetectorParameters_create()
+        # Works with both old OpenCV (< 4.7, Ubuntu's system package) and new
+        # OpenCV (>= 4.7, e.g. the one pip installs alongside MediaPipe).
+        if hasattr(cv2.aruco, "getPredefinedDictionary"):
+            self.aruco_dictionary = cv2.aruco.getPredefinedDictionary(dictionary_id)
+        else:
+            self.aruco_dictionary = cv2.aruco.Dictionary_get(dictionary_id)
+        if hasattr(cv2.aruco, "DetectorParameters_create"):
+            self.aruco_parameters = cv2.aruco.DetectorParameters_create()
+        else:
+            self.aruco_parameters = cv2.aruco.DetectorParameters()
 
         self.bridge = CvBridge()
 
@@ -229,8 +256,8 @@ class ArucoNode(rclpy.node.Node):
         markers.header.stamp = img_msg.header.stamp
         pose_array.header.stamp = img_msg.header.stamp
 
-        corners, marker_ids, rejected = cv2.aruco.detectMarkers(
-            cv_image, self.aruco_dictionary, parameters=self.aruco_parameters
+        corners, marker_ids, rejected = detect_markers(
+            cv_image, self.aruco_dictionary, self.aruco_parameters
         )
 
         if marker_ids is not None:
@@ -241,11 +268,11 @@ class ArucoNode(rclpy.node.Node):
             final_marker_ids = []
             for i, marker_id in enumerate(marker_ids):
                 size = self.marker_size_map.get(int(marker_id[0]), self.marker_size)
-                rvec, tvec, _ = cv2.aruco.estimatePoseSingleMarkers(
-                    [corners[i]], size, self.intrinsic_mat, self.distortion
+                rvec, tvec = marker_pose(
+                    corners[i], size, self.intrinsic_mat, self.distortion
                 )
-                rvecs.append(rvec[0])
-                tvecs.append(tvec[0])
+                rvecs.append(rvec)
+                tvecs.append(tvec)
                 final_marker_ids.append(marker_id)
 
             for i, marker_id in enumerate(final_marker_ids):

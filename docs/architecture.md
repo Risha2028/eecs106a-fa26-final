@@ -6,7 +6,8 @@
 |---|---|---|---|
 | `static_tf` | `makeup_robot/static_tf.py` | Publishes `wrist_3_link -> camera_link` (wrist RealSense) and `wrist_3_link -> brush_tip` | TF |
 | `aruco_node` | `ros2_aruco` | Detects tags and publishes `ar_marker_<id>` frames. Forehead tag = **ID 12**, blush lid = **ID 13** (both 3 cm) | TF |
-| `face_geometry` | `makeup_robot/face_geometry.py` | Service `/project_stroke`: forehead tag + measured offsets + PCA surface normals from the point cloud give brush-tip poses. Publishes `/stroke_markers` for RViz | TF, `/camera/camera/depth/color/points` |
+| `face_landmarks` | `makeup_robot/face_landmarks.py` | MediaPipe finds the cheeks in the color image; aligned depth gives 3D. Publishes `face_<side>_cheek_start/_end` TF frames + `/face_landmarks/debug_image`. Setup: [mediapipe.md](mediapipe.md) | color + aligned depth images |
+| `face_geometry` | `makeup_robot/face_geometry.py` | Service `/project_stroke`: cheek points (MediaPipe landmarks, or forehead tag + measured offsets as a fallback) + PCA surface normals from the point cloud give brush-tip poses. Publishes `/stroke_markers` for RViz | TF, `/camera/camera/depth/color/points` |
 | `planning_scene_obstacles` | copied from lab 5 | Adds table, wall, mannequin, tripod and brush to MoveIt | MoveIt |
 | `job_queue` | `makeup_robot/job_queue.py` | The routine: look, plan, dab, 5 strokes per cheek. Same pattern as lab 5 `main.py` | `/project_stroke`, MoveIt, trajectory controller |
 | (helpers) | `ik.py`, `motion.py`, `common.py` | IK, Cartesian paths, trajectory execution, force guardrail | |
@@ -32,7 +33,7 @@
 |---|---|---|
 | Brush tip offset | `robot.yaml` `brush_tip_in_wrist` | Ruler from the flange along the gripper axis |
 | Dab joint angles | `robot.yaml` `dab_*_joints` | Free-drive there, then `ros2 topic echo /joint_states --once` (match joint **names**, the order can differ) |
-| Cheek stroke start/end | `face_offsets.yaml` | Free-drive the brush tip to each point, then `ros2 run tf2_ros tf2_echo ar_marker_12 brush_tip` |
+| Cheek stroke start/end (**tag fallback only**; MediaPipe needs none) | `face_offsets.yaml` | Free-drive the brush tip to each point, then `ros2 run tf2_ros tf2_echo ar_marker_12 brush_tip` |
 | Mannequin/tripod boxes | `obstacles.yaml` | Check in RViz that the boxes cover the real objects |
 | Tag sizes | `ros2_aruco/ros2_aruco/aruco_node.py` `marker_size_map` | Measure the printed black square edge to edge |
 
@@ -47,7 +48,7 @@
 
 1. **Blush, fixed 5 strokes** (this skeleton). Target: Checkpoint 2 (11/29).
 2. **Closed loop**: `coverage` node compares before/after HSV of each cheek (Logitech camera, `hsv_tuner` from lab 5) and adds strokes until even.
-3. **Face landmarks** (e.g. MediaPipe on the RealSense color image + depth) replace the tag offsets, so it works on different heads/positions.
+3. **Face landmarks**: DONE in code (`face_landmarks` node, `cheek_source: auto`). Still needs testing on the mannequin; see [mediapipe.md](mediapipe.md).
 4. **More products** (lipstick, bronzer): new stroke shapes, same pipeline.
 
 ## Not built yet

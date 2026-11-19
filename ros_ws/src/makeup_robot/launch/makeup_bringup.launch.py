@@ -4,6 +4,7 @@
   ros2 launch makeup_robot makeup_bringup.launch.py dry_run:=true   # plan + RViz only
   ros2 launch makeup_robot makeup_bringup.launch.py run_routine:=false  # sensors only,
                                                                         # for measuring
+  ros2 launch makeup_robot makeup_bringup.launch.py cheek_source:=tag   # skip MediaPipe
 
 Start the UR driver first (same as in lab), then this.
 """
@@ -13,11 +14,11 @@ from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import (DeclareLaunchArgument, EmitEvent, IncludeLaunchDescription,
                             RegisterEventHandler)
-from launch.conditions import IfCondition
+from launch.conditions import IfCondition, UnlessCondition
 from launch.event_handlers import OnProcessExit
 from launch.events import Shutdown
 from launch.launch_description_sources import PythonLaunchDescriptionSource
-from launch.substitutions import LaunchConfiguration
+from launch.substitutions import LaunchConfiguration, PythonExpression
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
 
@@ -27,6 +28,7 @@ def generate_launch_description():
     launch_rviz = LaunchConfiguration('launch_rviz')
     run_routine = LaunchConfiguration('run_routine')
     dry_run = LaunchConfiguration('dry_run')
+    cheek_source = LaunchConfiguration('cheek_source')
 
     makeup_share = get_package_share_directory('makeup_robot')
 
@@ -36,6 +38,9 @@ def generate_launch_description():
         launch_arguments={
             'pointcloud.enable': 'true',
             'rgb_camera.color_profile': '1920x1080x30',
+            # depth re-projected onto the color image, pixel for pixel, so a
+            # MediaPipe landmark's pixel gives its depth directly
+            'align_depth.enable': 'true',
         }.items(),
     )
 
@@ -63,7 +68,19 @@ def generate_launch_description():
         output='screen',
     )
 
-    face_geometry = Node(package='makeup_robot', executable='face_geometry', output='screen')
+    face_landmarks = Node(
+        package='makeup_robot',
+        executable='face_landmarks',
+        condition=UnlessCondition(PythonExpression(["'", cheek_source, "' == 'tag'"])),
+        output='screen',
+    )
+
+    face_geometry = Node(
+        package='makeup_robot',
+        executable='face_geometry',
+        parameters=[{'cheek_source': cheek_source}],
+        output='screen',
+    )
 
     job_queue = Node(
         package='makeup_robot',
@@ -82,6 +99,9 @@ def generate_launch_description():
         DeclareLaunchArgument('launch_rviz', default_value='true'),
         DeclareLaunchArgument('run_routine', default_value='true',
                               description='Start the job queue (false = sensors + RViz only)'),
+        DeclareLaunchArgument('cheek_source', default_value='auto',
+                              description='landmarks (MediaPipe), tag, or auto (landmarks, '
+                                          'falling back to the tag)'),
         DeclareLaunchArgument('dry_run', default_value='false',
                               description='Plan strokes and show them in RViz, never touch the face'),
         realsense,
@@ -89,6 +109,7 @@ def generate_launch_description():
         static_tf,
         moveit,
         obstacles,
+        face_landmarks,
         face_geometry,
         job_queue,
         shutdown_on_any_exit,

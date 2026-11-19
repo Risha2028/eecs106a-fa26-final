@@ -1,5 +1,11 @@
+# Where the cheek points come from:
+#   landmarks = MediaPipe (config/landmarks.yaml), no hardcoded values
+#   tag       = the measured offsets below, relative to the forehead tag
+#   auto      = landmarks if a face is visible, otherwise the tag (safest for demos)
+cheek_source: auto
+
 # ============================================================================
-# Where the blush strokes go, relative to the FOREHEAD ArUco tag.
+# TAG FALLBACK: where the blush strokes go, relative to the FOREHEAD ArUco tag.
 #
 # Tag frame (OpenCV/ArUco convention, looking at the tag):
 #   x -> to the right in the camera image
