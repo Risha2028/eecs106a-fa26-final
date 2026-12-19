@@ -1,0 +1,71 @@
+# ============================================================================
+# Stroke settings for face_geometry (MediaPipe + the look drawn on the iPad).
+#
+# No tag anymore: MediaPipe finds the face, and the strokes come from the look
+# (~/.ros/makeup_look.json, sent by the iPad; falls back to default_look.json,
+# which is a classic blush + lip fill). The drawing is anchored to the face in
+# reference_face.json, which is the robot camera image shown on the iPad.
+# ============================================================================
+
+# Where the strokes come from:
+#   auto = classic blush planned from the face alone (no iPad needed)
+#   app  = the look drawn on the iPad (uses auto until a look arrives)
+# Override at launch: look_mode:=app
+look_mode: auto
+
+# Turn the tool about its own axis during strokes, in degrees. The camera
+# bracket hangs on one side of the gripper; 180 puts it on the other side
+# (e.g. on top, away from the table). The camera pose itself is unchanged.
+tool_roll_deg: 0
+
+# MoveIt's 'mannequin_back_of_head' box is placed from the detected face on
+# every plan (replacing the fixed box in obstacles.yaml), sized from these
+# measurements, so the head can move without editing obstacles.yaml.
+head_obstacle:
+  from_face: true
+  depth: 0.19       # m, nose tip to back of head (measured Dec 4)
+  width: 0.13       # m, ear to ear (measured Dec 4)
+  height: 0.17      # m, chin to top of head, vertical (measured Dec 4)
+  margin: 0.02      # m, extra on every side except the face
+
+# The automatic look. Sweeps run from the apple of the cheek up toward the
+# cheekbone (MediaPipe landmarks 205 -> 116 and 425 -> 345).
+# Blush keep-out: drop blush stroke points within this many mm of the lips or eyes
+# (MediaPipe contours). A cut stroke keeps its longest piece (never jumps across). 0 = off.
+keep_out_mm: 20   # 15 -> 30 (D9 01:00 blush reached an eye) -> 20: at 30 the D9 01:11 plan kept
+                  # only 1 of 4 strokes (the lowest). The real fix for the eye is calibrating the
+                  # brush tip (~2 cm off the gripper axis); then 15 is enough again.
+# Move every blush stroke this many mm toward the nose tip (on the face, before the keep-out
+# check). Team, D9 02:44: less reach out toward the temple = less wrist bend near the tray rig
+# and fewer near-singular poses.
+blush_shift_mm:          # per cheek; right/left = the FACE's own right/left (MediaPipe 205 = right).
+  right: 5               # Team D9 02:57: left good at 5 mm, right too far out -> 10 mm. D9 23:04:
+  left: 5                # right (now painted 2nd) sits closer to the chin: the shift goes toward the
+                         # nose TIP, i.e. inward AND down -> back to 5 mm like the left.
+auto_look:
+  strokes_per_cheek: 2   # team choice Dec 5 (was 3)
+  spread: 0.12      # gap between sweeps, fraction of the sweep length (D8: 0.20 put the lower sweep near the lips)
+  start: 0.15       # where a sweep starts along the line (0 = cheek apple, 1 = cheekbone; D8: -0.15 reached toward the mouth)
+  end: 0.70         # where it ends. Team D9 02:44: strokes can be shorter (was 0.1 -> 0.95, now ~35% shorter,
+                    # cut mostly at the temple end, the hardest reach)
+  lips: false       # true = also run a lipstick line through each lip
+
+# Per product. press_depth = how far past the surface the tip is commanded
+# (the spring-loaded holder absorbs the rest). spacing = distance between
+# waypoints along a stroke. approach = start/finish this far off the face.
+products:
+  blush:
+    press_depth: -0.005   # m   D9: brush length fixed (0.3345 -> 0.301), so the old +0.02 (which made up for it)
+                          #     would now press ~2 cm into the cheek. -0.005 = stop just short. Force strokes
+                          #     (force_strokes:=true) ignore this and find the cheek by force.
+    spacing: 0.004        # m
+    approach: 0.04        # m   contact: start/finish 4 cm off the face
+  lipstick:
+    press_depth: 0.001    # m   TUNE
+    spacing: 0.002        # m
+    approach: 0.03        # m
+
+stroke:
+  normal_radius: 0.012    # radius of depth points used to fit each surface normal (m)
+  min_points: 15          # fewer depth points than this -> skip that waypoint
+  approach_distance: 0.04 # used by job_queue when it has to back off after a force stop (m)

@@ -1,0 +1,10 @@
+# Ask face_geometry for the brush-tip poses of one blush stroke.
+# Request
+string side        # "right" or "left" (the mannequin's right/left cheek)
+---
+# Response
+bool success
+string message
+geometry_msgs/PoseArray poses   # brush_tip poses in base_link, start -> end.
+                                # Each pose's z axis points INTO the face (along -surface normal).
+geometry_msgs/Pose approach     # pose a safe distance off the face before the stroke

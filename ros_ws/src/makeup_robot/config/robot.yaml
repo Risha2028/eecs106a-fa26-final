@@ -1,0 +1,368 @@
+# ============================================================================
+# Robot / tool geometry and routine settings.  ALL NUMBERS MARKED "MEASURE"
+# ARE PLACEHOLDERS -- measure them on the real setup before running the arm.
+# ============================================================================
+
+# --- RealSense mount (wrist-mounted, same as labs 5 and 7) -----------------
+# Transform wrist_3_link -> camera_depth_optical_frame, as a 4x4 matrix.
+# These are the values from our lab 5 (G in static_tf_transform.py).
+# static_tf.py converts this into wrist_3_link -> camera_link (the root of the
+# RealSense's own TF tree) so the depth AND color frames both connect.
+camera_optical_in_wrist:
+  - [1.0, 0.0, 0.0, -0.025]
+  - [0.0, 1.0, 0.0,  0.13]
+  - [0.0, 0.0, 1.0,  0.0]
+  - [0.0, 0.0, 0.0,  1.0]
+
+# --- Brush tip --------------------------------------------------------------
+# Position of the brush tip in wrist_3_link (meters). wrist_3_link's z axis
+# points out of the flange, along the gripper. Lab 5 gripper fingertips were
+# ~0.14 m out; add how far the brush sticks out past the fingers.
+brush_tip_in_wrist: [0.0, 0.0, 0.301]         # D9 01:50 pivot calibration (robot's own grab, bristle tip on tag 15
+                                               # with the wrist rotated 0/+83/-99 deg and tilted 19 deg): tip at
+                                               # [0.7, -3.4, 301.3] mm in wrist_3_link, all 4 poses within 3-5 mm.
+                                               # On the axis (3.5 mm = hand placement). Tape: 16.5 + 13.97 = 30.5 cm.
+                                               # Was 0.3345 (from tray geometry: 3.3 cm too long, so press_depth
+                                               # +0.02 and the rub start were compensating; both re-set with this).
+
+# --- Force guardrail ---------------------------------------------------------
+# Abort a stroke if |force| at the tool exceeds this (N). The UR7e sensor is
+# noisy at the ~1-2 N level, so this is a SAFETY limit, not pressure control.
+max_contact_force: 8.0                         # tune: start low, raise if false trips
+force_topic: /force_torque_sensor_broadcaster/wrench
+zero_ft_service: /io_and_status_controller/zero_ftsensor
+
+# --- Speed ------------------------------------------------------------------
+# Strokes are slowed down by this factor (2.0 = half speed). Keep it high
+# until the routine has been tested in the air.
+stroke_slowdown: 1.33  # was 2.0 (Dec 8 05:11: team asked 3x; strokes + blush rub 1.5x until a
+                       # contact run shows the 8 N force guard stops in time). Any part that would go
+                       # over 0.8 rad/s is now slowed down just enough instead of refused (D5-R21).
+move_slowdown: 0.333   # Dec 8 05:11: 3x (values < 1 now really speed up; 0.5 had no effect before)
+# How moves to and between strokes are planned (compare both for the presentation):
+#   hybrid   = straight line first, free planning (RRT) only if that fails (default)
+#   rrt_only = always free planning (RRT), like before Dec 5
+# Either way the 1.5 rad joint-change limit stays on. RUN_SUMMARY logs the counts.
+planner: hybrid
+# AUTO AIM: after the first look, move the camera straight in front of the face
+# (view_distance m away, image upright) in the arm configuration farthest from singular
+# poses, look again from there, then plan the strokes. Point the camera roughly at the
+# face to start; no exact positioning needed. A joint turn over 180 deg asks first.
+auto_aim: true
+view_distance: 0.40
+# The brush is round, so its roll about its own axis doesn't matter. For each stroke
+# these roll angles (deg) are tried on paper, and the first that plans is used.
+free_roll_deg: [0, 90, -90, 180]
+# If no roll works, the brush may also tilt this much (deg) off the skin normal, about the
+# tip (it still touches the same spot). Then the same search from the camera pose, then the
+# stroke is skipped and the rest of the look carries on.
+tilt_deg: [0, 15, -15]     # D9 03:44: with [0, 8, -8, 15, -15] sorted by tilt the 15 deg options came after
+                           # the 20 s search budget and were never tried; every good run used 15 deg (the
+                           # head is ~0.78 m out, near the arm's reach). Upright still preferred (tilt_penalty).
+tilt_penalty: 0.5          # rank cost per 10 deg of tilt: upright wins unless it is unreachable or far
+                           # closer to a singularity (D9 02:37: every stroke had picked 15 deg)
+# Stroke search (job_queue.expand_stroke). fast_stroke_search: compare the roll/tilt options
+# with straight and joint-line paths only (milliseconds each), last stroke's winner first,
+# stop after stroke_search_time_s; RRT only for the first two options if nothing else works.
+# false = old search (RRT for every option; could take minutes).
+fast_stroke_search: true
+stroke_search_time_s: 20.0   # 10 -> 20 (D9 03:00): with tilts 0/8/15 there are 36 options, ~0.5 s each
+stroke_rrt_options: 6         # nothing reachable with straight lines -> free (RRT) path for this many options (was 2)
+retry_skipped_strokes: true   # a stroke not reachable from where the arm is (e.g. the blush pan) is tried
+over_face_retry: true         # still unreachable on the retry -> camera over that cheek (view_distance),
+                              # look at the face again, re-plan the stroke, last try, then skip
+nearest_cheek_first: true     # look_once + pickup: strokes that start nearer the blush pan go first, so the
+                              # far cheek is reached from the near one (team D9 03:59: left first, then right)
+head_reach:                   # face distance from the robot base (horizontal), checked from the stroke points
+  aim_max_m: 0.70             # aim 0.62-0.70 m: strokes reachable upright, short searches
+  warn_m: 0.72                # farther -> warning (pre-flight, after the look, on each unreachable stroke)
+  stop_m: 0.82                # farther -> demo pre-flight stops before moving (D9 03:44 was 0.78: 3 of 4 skipped)
+  too_close_m: 0.40           # closer -> warning (arm folds into itself)
+                              # once more after the other strokes, from the other cheek (D9 03:33: right
+                              # cheek unreachable from the pan, left cheek done)
+# Tray moves (grab, put back): compare up to shortest_of free paths and take the one that turns the joints
+# least; stop early at short_enough_travel_rad. D9: tuck -> brush was 8.95 rad (a "backflip") in most runs,
+# 3.88 rad in one: the planner used to take the first path that worked.
+shortest_of: 6
+short_enough_travel_rad: 4.5
+# Near the face, refuse any free move that turns the joints more than this in total
+# (sum over the 6 joints, rad). D8 06:08: a 180 deg tool flip planned an 11 rad joint move
+# next to the head (e-stopped). Refused -> next roll/tilt -> from the camera pose -> skip
+# that stroke. Straight-line moves are not affected. null = off.
+near_face_max_travel_rad: 4.0
+from_camera_max_travel_rad: 6.5   # same, but for a move starting AT the camera pose (the tuck):
+                                  # unfolding from the tuck takes ~4-5 rad (D8 00:38: both strokes
+                                  # refused under the 4 rad cap). Still refuses 11 rad wind-ups.
+# look_once (full routine with pickup): plan the face at the start pose before the grab, then
+# grab -> load blush -> strokes -> put back, without going back to the start pose in between; the
+# final return is optional (run ends "done" if it can't be planned). D9: three runs stopped on the
+# trip pan -> tuck (joint line blocked by the computer, RRT loops). Head must not move after the start.
+look_once: true
+# Stroke arm poses closer than this to a wrist singularity (|sin| of wrist 2 / elbow) are refused;
+# no other option -> skip that stroke. D9 02:12: stroke 3 ran at 0.03 and crashed into the face.
+min_stroke_margin: 0.15
+# Near the face the upper arm must not swing back/down past ~horizontal (shoulder_lift, rad).
+# D9 02:25: -3.76 put the elbow low beside the table/tray (not in the planning scene) and the robot
+# protective-stopped mid-stroke while the brush pressed only 1.6 N.
+stroke_shoulder_lift_range: [-2.9, -0.2]
+straight_move_slowdown: 0.883 # was 2.65 (Dec 8 05:11: 3x). Straight-line moves to/between strokes
+                              # (timed at full speed by MoveIt). Still checked against 0.8 rad/s.
+
+# --- Joint configurations (radians) -----------------------------------------
+# Record each by free-driving the arm there and running:
+#   ros2 topic echo /joint_states --once
+# Order: shoulder_pan, shoulder_lift, elbow, wrist_1, wrist_2, wrist_3
+# NOTE: /joint_states may list joints in a different order -- match by name!
+joint_names: [shoulder_pan_joint, shoulder_lift_joint, elbow_joint,
+              wrist_1_joint, wrist_2_joint, wrist_3_joint]
+# Where the camera can see the forehead tag (null = use the pose at startup).
+look_joints: null                              # MEASURE (optional)
+# Brush just above the blush pan, and brush pressed into the blush.
+# job_queue refuses a real run while these are still the placeholder values.
+# use_dab: false = never dip the brush (for testing strokes in the air).
+use_dab: false                                 # in-air testing with the gripper fingertips (no brush yet)
+dab_above_joints: [0.0, -1.57, 1.57, -1.57, -1.57, 0.0]   # MEASURE
+dab_down_joints:  [0.0, -1.57, 1.57, -1.57, -1.57, 0.0]   # MEASURE
+
+# --- Routine ----------------------------------------------------------------
+strokes_per_side: 5
+dab_every_n_strokes: 2      # re-dab after this many strokes (2 = once per side with 2 strokes per cheek)
+starting_product: blush     # what the gripper holds when the routine starts
+# (strokes_per_side and sides are no longer used: the strokes come from the iPad look)
+
+# Re-find the face before every stroke after the first (face-tracking branch).
+# Off for the first in-air test (fewer moves); turn on once strokes look right.
+replan_each_stroke: false
+# Moves between strokes: back the brush straight off the face by this much, go across,
+# then come straight down (tries each in order). Stops cheek -> cheek moves dragging the
+# brush over the nose and forehead (D5 21:27).
+# Each stroke option (roll/tilt) must leave a straight lift of this much off the face from where
+# the stroke ends, or another option is picked (D9 19:48: roll +0 ended with the camera mount
+# against the computer box; strokes 4, 1, 2 skipped). 0 = off.
+exit_check_lift_m: 0.05
+same_cheek_lift: [0.03, 0.02]     # D9 04:53 team: between strokes on the SAME cheek only a small hop
+same_cheek_radius_m: 0.06         # same cheek = next start within 6 cm of the brush tip now
+same_cheek_max_travel_rad: 1.2    # a hop on one cheek must turn the joints at most this much, else lift high
+keep_roll_same_cheek: true        # same cheek: keep the last stroke's tool roll/tilt if it still works
+                                  # (D9 20:37: roll 0 -> +90 between strokes spun the wrist above the cheek)
+
+# --- Blush shade by skin tone (D9 20:46 team): two pans on the tray ------------------------------
+# Each cheek's skin tone (ITA, from face_geometry on /skin_tone) picks the pan that cheek is loaded
+# from: lighter skin -> the circular pan (blush_pan, tray.blush_offset), darker -> the rectangular
+# hot pink pan near tag 14 (blush_pan_2, tray.blush_offset_2). The brush is loaded before each
+# cheek (lift off the face, pan, rub, strokes). Needs pickup + look_once; no reading or no second
+# pan -> one load from blush_pan as before.
+shade_by_skin:
+  enabled: true
+  mode: relative              # relative: darker cheek -> dark pan, lighter -> light pan (if they differ
+  min_difference_deg: 5.0     #   by >= min_difference_deg); else / mode absolute: ita_threshold_deg
+                              # (D9 22:47: 15 -> 5; readings are averaged over the run's looks)
+  ita_threshold_deg: 28.0     # ITA >= 28 (very light / light / intermediate) -> light pan; < 28 -> dark pan
+  light_pan: blush_pan
+  dark_pan: blush_pan_2
+  rub_radius_m:               # rub circle radius per pan (pickup.rub_radius_m for any pan not listed)
+    blush_pan_2: 0.005        # D9 21:10 team: smaller circles in the rectangular pan (8 mm elsewhere)
+  # order: the light cheek is always done first, then the dark one (lighter blush first)
+travel_lift: [0.20, 0.15, 0.10]   # to the OTHER cheek (team D9 04:45: higher, brush touched the lips). The first
+                                  # is also the up/across/down height when the lifted line is refused
+                                  # (D9 02:44: a 5 cm lift passed barely above the nose; none under 10 cm)
+across_max_drop_m: 0.04      # moving across above the face: the brush may dip at most 4 cm below the
+across_attempts: 6           # lower end of the move (else try another path; none -> skip that stroke)
+
+# --- Closed-loop blush (coverage_monitor + job_queue) --------------------------
+# After the planned blush strokes, the arm goes back to the camera pose and measures
+# each cheek's color gain (CIELAB a*, relative to the forehead, minus the bare-cheek
+# baseline). It adds strokes until both cheeks reach target_delta and are within
+# even_tol of each other. Brush loading is inferred: a pass that adds less than
+# min_gain_per_pass means the brush is empty -> dab before the next pass; nothing
+# again after that -> stop that cheek (pan empty or brush not touching).
+# Annotated images of every measurement: ~/.ros/coverage/ and /coverage/debug_image.
+coverage:
+  enabled: false              # turn on once the brush really touches the cheek (needs use_dab too)
+  reload_mode: on_demand      # on_demand = dab at the start, then only when color stops going on
+                              # fixed     = dab every dab_every_n_strokes (old behavior) + on demand
+  target_delta: 5.0           # TUNE: a* units each cheek should gain. Do one manual pass, read the
+                              #       COVERAGE lines in the log, and pick what "looks done" measured.
+  even_tol: 2.0               # max difference between the cheeks (a* units)
+  min_gain_per_pass: 0.8      # a pass adding less than this = brush empty
+  default_gain_per_stroke: 1.0   # first guess, replaced by the measured gain after one pass
+  max_extra_strokes: 3        # per cheek per extra pass
+  max_passes: 4               # extra passes after the planned look, then stop the loop
+  brush_width_m: 0.0254       # ~1 in (team, Dec 7): width of the mark one stroke leaves
+  lock_white_balance: true    # freeze the RealSense auto white balance at the baseline
+
+# --- Makeup tray (tray_frame node, needs use_aruco:=true) -----------------------
+# Tags 14/15 (1.5 in) sit on the small side tray, 14 at the neck end, 15 at the forehead
+# end; tag 16 (1 in) sits flat next to the brush hole (visible whether or not the brush
+# is in, so it is a close-up reference for the brush holder, not a presence check).
+# tray frame: origin midway between 14 and 15, x from 14 toward 15, z up out of the tray.
+tray:
+  tag_a: 14
+  tag_b: 15
+  presence_tag: null          # a tag the brush hides when it is in its holder (none for now)
+  # Brush-in-holder check from the camera: with a paper towel under the tray, the hole
+  # next to tag 16 looks white when the brush is out. /tray/hole_white shows the share.
+  hole_tag: 16
+  hole_offset: [0.002, 0.042, 0.0] # hole center from tag 16's center, along the tray's axes (m)
+  hole_radius: 0.008               # m, disc sampled inside the hole
+  white_s_max: 110                 # HSV saturation at most this ... (towel ~86, tray 255, painted handle 150+)
+  white_rel_v: 0.66                # ... and at least 0.66x as bright as tag 16's white border = white
+                                   #     (Dec 7: towel 0.76, brush end grain 0.57)
+  empty_frac: 0.5                  # >= 50% white -> brush NOT in its holder
+  present_frac: 0.2                # <= 20% white -> brush in its holder
+  stable_checks: 3                 # same answer 3x in a row (1.5 s) before it counts
+  baseline_m: 0.1016          # measured Dec 7: 4 in between the 14 and 15 centers
+  # Blush center in the tray frame (m): x along 14->15 (0 = halfway between the tags),
+  # y across (blush is on the -y side: 3.5 in from the tag line, measured Dec 7),
+  # z = top of the blush relative to the tag surface: ~0.75 in HIGHER (Dec 8 dry run:
+  # with -0.019 the pan marker showed below the tray, so the tag strip is the lower step).
+  # Dec 8 05:25 contact run (team): rub landed ~1 in off center toward tag 15 and the
+  # bristles did not reach the powder -> x -1 in (toward 14), z -1 in.
+  # Dec 8 05:33: at z -0.0064 the rub tripped the 8 N force limit -> halfway back: z +0.006.
+  # D9 02:05 TOUCHED (brush length calibrated, bristle tip on the middle of the powder, tags in
+  # view): tf2_echo tray brush_tip = (-0.012, -0.067, 0.023). The old [-0.0254, -0.0889, 0.006]
+  # was 2.6 cm off (rub on the pan's edge, D9 01:11 and 01:56) and its z made up for the 3.3 cm
+  # too-long brush. Redo this touch if the pan or the tags move on the tray.
+  # D9 04:44 RE-TOUCHED (team, setup moved; tray locked from the tuck): tf2_echo tray brush_tip =
+  # (0.016, -0.097, 0.041): x +2.8 cm, y -3.0 cm, z +1.8 cm vs (-0.012, -0.067, 0.023). A higher z
+  # is safe: the rub searches down up to 5 cm (force_control.max_depth_m).
+  blush_offset: [0.016, -0.097, 0.041]
+  # Second pan (rectangular hot pink, near tag 14), for darker skin (shade_by_skin). D9 21:09 touched
+  # (team): tray locked from the tuck, bristle tip on its middle, tf2_echo tray brush_tip =
+  # (-0.081, -0.112, 0.042): 9.7 cm toward tag 14 from the circular pan, same height (+1 mm).
+  blush_offset_2: [-0.081, -0.112, 0.042]
+  smoothing: 0.3              # 0..1, weight of each new tag measurement
+  max_tag_age: 0.5            # s: older than this = not in view
+  baseline_tol: 0.01          # warn if tags 14-15 measure more than 1 cm off baseline_m
+
+# --- Force-controlled strokes (force_strokes:=true) -----------------------------
+# Blush strokes find the cheek with the wrist force sensor instead of trusting the camera
+# depth + brush length (Dec 8 21:08: left cheek ~1 in short, right cheek touched), then
+# hold a light force with the same PI controller as the blush loading. Per stroke:
+# approach -> zero F/T -> step toward the face from start_before_m in front of the camera's
+# surface until contact is held (search_step_m steps) -> stroke in `segments` pieces with a
+# force reading + PI depth fix between -> straight back off the face.
+# No contact within max_past_m past the camera surface -> that stroke is skipped.
+# The 8 N max_contact_force stop stays on for every move toward the face.
+# press_depth no longer sets the depth for these strokes. RUN_SUMMARY: force_strokes=a/b/c/d
+# = where each cheek was found, in mm vs the camera surface (none = skipped), or off.
+# F/T zeroing (every zero_ft): wait for the arm and the reading to settle first, then give the
+# new zero time to apply. D10 00:04: zeroing 50 ms after 3.9 / 7.2 rad moves left a 4-6 N phantom force.
+ft_zero_settle_s: 1.5
+ft_zero_after_s: 0.3
+ft_zero_check_n: 1.0     # after a zero the reading must be below this (in the air), else zero again
+ft_zero_retries: 2
+
+force_strokes:
+  enabled: false
+  products: [blush]
+  target_n: 1.5           # TUNE: light touch (sensor noise ~0.5 N; the pan used 3 N)
+  tol_n: 0.7
+  contact_n: 1.0
+  kp: 0.0004
+  ki: 0.0001
+  search_step_m: 0.002    # 2 mm steps toward the face (as on the pan; the holder is ~1000 N/m)
+  max_step_m: 0.001       # D9 19:19: was 2 mm. Trial 2 (19-08-50): 0.7 N reading -> pushed 2 mm in ->
+                          # next piece hit the cheekbone at 8.1 N (force limit). Trial 1: 6.2 N, same stroke.
+                          # Search steps stay 2 mm; same 6 pieces, so strokes take the same time.
+  start_before_m: 0.03    # start 3 cm in front of the surface the camera saw. D9 02:12 (brush length
+                          # fixed): every stroke touched at -15 mm already, so the face is >= 1.5 cm
+                          # closer than the camera surface. Touching on the first reading -> 8 mm out.
+  max_past_m: 0.035       # give up 3.5 cm past it (Dec 8 left cheek was ~2.5 cm)
+  reuse_contact: true     # a stroke on the SAME cheek starts 8 mm before where the last one found it
+  reuse_margin_m: 0.008
+  reuse_radius_m: 0.05    # same cheek = first tips within 5 cm (the other cheek starts fresh)
+  segments: 6             # D9 00:32: 3 pieces -> 8 N trip on the last piece as the cheek curved in
+  self_contact_n: 3.0     # F above this for 3 readings in a row while stroking = not the cheek
+  self_contact_count: 3   # (D9 01:00: camera pressed on the arm) -> stop that stroke, back off
+  backoff_n: 3.0          # mid-stroke force above this -> the rest of the stroke 4 mm further out
+  # Soft limit WHILE a piece moves (the between-piece checks above are too late: D9 19:32
+  # 1.3 N after piece 2, 8 N inside piece 3). Above soft_limit_n: stop the piece, move the
+  # rest of the stroke soft_backoff_m out, redo the piece. More than soft_max_per_stroke in one
+  # stroke -> skip that stroke. max_contact_force (8 N) stays the hard stop. 0 = off.
+  soft_limit_n: 4.0
+  soft_backoff_m: 0.004
+  soft_max_per_stroke: 3
+  rezero_max_n: 2.0       # D10 00:35: after the straight 25 mm step back, still above this -> real
+                          # contact (skip the stroke, no re-zero); below -> re-zero + restart once
+  settle_s: 0.3
+
+# --- Brush pickup + loading from the tray (needs use_aruco:=true) ----------------
+# Start pose: camera sees the tray AND the face. Routine with enabled: true:
+#   pause: make sure the gripper is OPEN -> above the handle -> straight down -> close ->
+#   lift straight up lift_m -> rub circles on the blush (force-guarded) -> look at the
+#   face -> strokes -> put the brush back in its hole. (check_brush: true adds camera
+#   checks before/after the grab.)
+# Re-loading later (coverage loop) uses the same rub instead of dab_*_joints.
+pickup:
+  enabled: false
+  grasp_frame: tray          # tray (base-anchored, from tags 14/15). Not ar_marker_16: that frame
+                             # hangs off the camera and goes stale once the camera looks away.
+  # TEACH (Dec 8 procedure): at the look pose with tags 14/15 in view, LOCK the tray:
+  #   ros2 service call /tray/lock std_srvs/srv/Trigger
+  # then free-drive the gripper onto the handle (same spot on the handle as when
+  # brush_tip_in_wrist was measured), then
+  #   ros2 run tf2_ros tf2_echo tray wrist_3_link
+  # and copy Translation + Rotation (quaternion) here as [x, y, z, qx, qy, qz, qw].
+  # Dec 7 value below was taught WITHOUT the lock (the tray estimate moved while
+  # free-driving), and the Dec 8 dry run put the grasp ~15-20 cm off: RE-TEACH.
+  # Dec 8 ruler (team): brush center 15 cm from tag 14's center along the tag line
+  # (= 9.9 cm past the midpoint, toward 15) and 8 cm across, on the blush side (-y).
+  # Dec 8 dry run: tip marker ~1 cm short of the brush, toward the tag line -> 9 cm across.
+  # Dec 8 04:00 run (team): grab landed ~1 in too far along the 14->15 line, away from
+  # the face (toward tag 15) -> x 0.0992 - 0.0254 = 0.0738.
+  # Height (Dec 8 ruler): handle top 7.75 cm above the tags, bristle tip 11 cm below. The
+  # fingertips close 2.5 cm below the handle top: wrist = 0.0775 - 0.025 + 0.172 = 0.2245
+  # (was 0.356 from the Dec 7 teach: the fingers closed ~10 cm above the handle, D8 04:29).
+  # Dec 8 05:00 grab (team): fingers caught only half the handle; move toward tag 15 by
+  # half the 2.5 cm handle width -> x 0.0738 + 0.0125 = 0.0863.
+  # Dec 8 05:10 photo (team): the fingers landed on the handle, off toward tag 15 -> the
+  # 15 cm (tag 14 -> brush) measurement was ~1 in too long: x 0.0863 - 0.0254 = 0.0609.
+  # D9 04:42 RE-TAUGHT (team, setup moved): tray locked from the tuck, fingers free-driven onto
+  # the handle, tf2_echo tray wrist_3_link. vs the hand-tuned value above: x +4.0 cm (toward
+  # tag 15), y -1.0 cm, z +0.75 cm, yaw -2 deg. Old: [0.0609, -0.090, 0.2245, 1.0, 0.0, 0.0, 0.0]
+  grasp_in_frame: [0.101, -0.100, 0.232, 0.9997, -0.0200, 0.0080, 0.0170]
+  approach_m: 0.06          # come down onto the handle from 6 cm above
+  lift_m: 0.127             # lift 5 in straight up (4.5 in minimum to clear the hole; team, Dec 7)
+  grip_wait_s: 1.5
+  load_roll_order: [-90, 0, 90, 180]   # blush-loading tool roll, first with margin >= load_roll_good_margin
+  load_roll_good_margin: 0.5           # wins. D9: loading at -90 -> strokes reachable from the pan (look_once);
+                                       # at +90 / 0 -> every stroke unreachable (03:00, 03:08)
+  rub_radius_m: 0.008       # circles on the blush
+  rub_circles: 3
+  rub_points: 16
+  rub_press_m: 0.003        # TUNE: how far the bristle tip goes below the top of the blush
+  rub_approach_m: 0.05
+  check_timeout_s: 3.0
+  # Force-controlled loading (makeup_robot/force_control.py): instead of a fixed depth, the
+  # brush steps down until the wrist force sensor reads target_n, then rubs each circle at
+  # that depth with a PI correction between circles. The 8 N max_contact_force guard stays
+  # on as a hard stop. Every run saves t/depth/force to ~/.ros/force_rub/*.csv (for plots).
+  force_control:
+    enabled: true
+    target_n: 3.0           # TUNE: how hard to press into the powder (N)
+    tol_n: 1.0              # |F - target| within this = holding
+    kp: 0.0004              # m per N (in contact)
+    ki: 0.0001              # m per N per reading (in contact)
+    search_step_m: 0.002    # 2 mm steps down until the force shows contact
+    contact_n: 1.0          # reading above this = bristles touching
+    max_step_m: 0.002       # 2 mm max PI step once touching (D8 06:08: 1 mm let the force sag to 1.1 N in the circles)
+    start_above_m: 0.015    # start 1.5 cm above the powder top. The top is now TOUCHED (blush_offset z,
+                            # D9 02:05) with the calibrated brush, so 1.5 cm of air is enough
+                            # (was 2 cm, then 3.5 cm while the pan height was a guess)
+    max_depth_m: 0.05       # stop (no contact) if nothing within 5 cm
+    settle_s: 0.3           # hold still before each force reading
+  test_put_back: true       # test:=pickup puts the brush back in its hole afterwards
+  put_back_at_end: true     # full routine: put the brush back in its hole after the strokes
+  putback_moved_tol_m: 0.025  # before going down into the hole: tray moved more than this since the lock
+                            # (live tags 14/15 seen from above) -> stop, don't lower (D9 03:33 knocked the pan)
+  putback_clear_m: 0.10     # put back comes in from 10 cm above the lift pose, then straight down
+                            # (the tray + other holder are not obstacles; Dec 8 near miss). 0 = old way
+  check_brush: false        # camera checks that the brush is in / out of its hole (needs white
+                            # paper under the hole); off = just grab, paint, put back
+
+# --- Live setup check (setup_check:=true, D9 23:13): /setup_image ------------------------------------
+setup_check:
+  grab_reach_m: 0.74        # brush hole beyond this from the base: grab out of reach (D9: 0.737 ok,
+                            # 0.745 put back failed, 0.76 grab failed); drawn as the red arc
+  check_period_s: 2.0       # reach checks (IK) every ~2 s in the background

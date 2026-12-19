@@ -1,0 +1,25 @@
+# colcon build outputs (each person builds locally)
+build/
+install/
+log/
+
+# Python
+__pycache__/
+*.pyc
+
+# OS / editor junk
+.DS_Store
+.vscode/
+.idea/
+
+# TF tree dumps from `ros2 run tf2_tools view_frames`
+frames_*.gv
+frames_*.pdf
+bags/
+bags_backup.tar.gz
+build/
+install/
+log/
+bags_zip/
+bags*
+ros_ws/src/makeup_robot/test/coverage_test_out.jpg

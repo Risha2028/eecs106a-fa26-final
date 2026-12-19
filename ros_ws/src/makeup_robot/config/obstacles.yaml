@@ -1,0 +1,63 @@
+# Lab workstation obstacles for MoveIt planning scene.
+# world_obstacles: box centers in frame_id (meters)
+# attached_obstacles: box centers relative to link_name
+#
+# Tune in RViz (MotionPlanning -> Scene Objects), then update this file.
+
+frame_id: base_link
+
+world_obstacles:
+  - id: table
+    size: [2.0, 2.5, 0.05]
+    center: [0.0, 0.00, -0.3]      # MEASURE: top = z - 0.025. Click the table top in RViz (base_link) and set z = click - 0.025
+
+  - id: wall
+    size: [2.00, 0.50, 3.00]
+    center: [0.00, -1.0, 0.5]
+
+  - id: computer
+    size: [0.35, 0.25, 1.0]
+    center: [0.10, 1.0, 0.02]
+
+  # --- makeup project: mannequin head + tripod --------------------------
+  # Boxes slightly bigger than the real thing, in base_link.
+  # MEASURE where the mannequin sits, then check in RViz that the boxes
+  # line up with the point cloud. The face itself is NOT an obstacle
+  # (the brush has to touch it); this box only covers the back of the head.
+  - id: mannequin_back_of_head
+    size: [0.20, 0.10, 0.25]
+    center: [0.60, 0.00, 0.10]     # MEASURE
+
+  # No tripod: the head is clamped to the table. (The head box is placed from
+  # the detected face on the face-tracking branch.)
+
+attached_obstacles:
+  # Back ON (Dec 5, D5-R11): with them off the camera mount nearly hit the head.
+  # Camera + L-bracket off the wrist. Fitted (Dec 5) to the camera TF in static_tf
+  # (camera at x -0.025, y 0.13 from wrist_3) and a D435 (90 x 25 x 25 mm), ~1 cm margin:
+  #   x -0.075..0.025 (camera width), y 0.02..0.155 (flange edge to camera far side),
+  #   z -0.035..0.035 (camera + bracket thickness along the tool axis).
+  # The 0.12 x 0.17 x 0.10 box hit the forearm in folded poses (C15).
+  # MEASURE the real bracket and check in RViz that the purple box still covers it.
+  - id: camera_mount
+    link_name: wrist_3_link
+    size: [0.10, 0.135, 0.07]
+    center: [-0.025, 0.0875, 0.0]
+    touch_links: [wrist_3_link, wrist_2_link, wrist_1_link, tool0]
+
+  - id: gripper
+    link_name: wrist_3_link
+    size: [0.065, 0.065, 0.17]
+    center: [0.00, 0.00, 0.1]
+    touch_links: [wrist_3_link, wrist_2_link, wrist_1_link, tool0]
+
+  # Brush handle sticking out of the gripper. Thin so it can still reach the
+  # face; the bristles themselves are left out on purpose.
+  # Brush on (Dec 5): handle from the fingertips (z 0.172) to where the 36 mm bristles
+  # start (z 0.268), so only the bristles can touch the face.
+  - id: brush_handle
+    link_name: wrist_3_link
+    size: [0.025, 0.025, 0.093]
+    center: [0.00, 0.00, 0.2185]    # handle 2.5 cm thick (measured Dec 5); fingertips 0.172 -> 0.265 where the
+                                    # 36 mm bristles start (tip at 0.301, D9 pivot calibration)
+    touch_links: [wrist_3_link, wrist_2_link, wrist_1_link, tool0]

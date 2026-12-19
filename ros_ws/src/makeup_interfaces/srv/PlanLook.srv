@@ -1,0 +1,10 @@
+# Plan every stroke of the current look (drawn on the iPad) on today's face.
+# face_geometry finds the face with MediaPipe, so no tag is needed.
+# Request: empty
+---
+bool success
+string message
+string[] products                    # "blush" or "lipstick", one per stroke, in drawing order
+geometry_msgs/PoseArray[] strokes    # brush_tip poses in base_link per stroke; z points INTO the face
+geometry_msgs/Pose[] approaches      # safe pose off the face before each stroke
+geometry_msgs/Pose[] retreats        # safe pose off the face after each stroke

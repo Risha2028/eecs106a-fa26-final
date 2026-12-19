@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Makeup Look Planner</title>
+<link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display&family=DM+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a makeup artist's face chart: soft, precise, hands-on
+   IDEA: the paper face chart artists sketch looks on, but it is the robot's real view of the mannequin
+   PICTURE: the mannequin photo as the canvas, strokes painted at true brush width
+   COLOUR and TYPE: warm porcelain ground, blush and lipstick as the only colours; DM Serif titles, DM Sans UI
+   LAYOUT: canvas fills the left, a tool rail on the right (stacks under 820px) */
+:root{color-scheme:light dark;--bg:light-dark(#f7f1ec,#17120f);--panel:light-dark(#fffaf6,#211a16);--ink:light-dark(#2a1d18,#f2e8e1);
+--mute:light-dark(#7d6a61,#b5a399);--line:light-dark(#eadbd1,#3a2e28);--blush:#d9507a;--lip:#a8173f;--warn:light-dark(#9a5b00,#ffc46b)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "DM Sans",system-ui,sans-serif;overflow-x:clip;-webkit-user-select:none;user-select:none}
+.wrap{display:grid;grid-template-columns:minmax(0,1fr) 330px;gap:18px;padding:16px max(2vw,14px);max-width:1280px;margin:0 auto}
+h1{font:400 30px/1.1 "DM Serif Display",Georgia,serif;margin:0 0 4px}
+.sub{color:var(--mute);font-size:15px;margin:0}
+.stage{position:relative;background:#0f0d0c;border-radius:18px;overflow:hidden;touch-action:none;aspect-ratio:638/657;width:min(100%,calc((100vh - 130px) * 638 / 657));margin:0 auto}
+.stage canvas{position:absolute;inset:0;width:100%;height:100%}
+.rail{display:flex;flex-direction:column;gap:14px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:14px}
+.card h2{font-size:14px;font-weight:600;color:var(--mute);margin:0 0 10px}
+.tools{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.tool{display:flex;align-items:center;gap:10px;min-height:56px;padding:8px 12px;border-radius:12px;border:1.5px solid var(--line);background:transparent;color:var(--ink);font:inherit;font-weight:600;cursor:pointer;text-align:left}
+.tool i{width:22px;height:22px;border-radius:50%;flex:none}
+.tool small{display:block;font-weight:400;color:var(--mute);font-size:13px}
+.tool[aria-pressed=true]{border-color:currentColor;background:light-dark(#fff,#2b221d)}
+.tool.blush[aria-pressed=true]{color:var(--blush)}.tool.lip[aria-pressed=true]{color:var(--lip)}
+.tool[aria-pressed=true] span{color:var(--ink)}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+button.b{font:inherit;font-size:15px;min-height:44px;padding:0 14px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer}
+button.b:disabled{opacity:.45;cursor:default}
+button.primary{background:var(--ink);color:var(--bg);border-color:var(--ink);font-weight:600;flex:1}
+button:focus-visible,input:focus-visible{outline:3px solid var(--blush);outline-offset:2px}
+label.sz{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:15px;min-height:40px}
+label.sz input{width:76px;font:inherit;font-size:16px;padding:6px 8px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);text-align:right}
+.list{list-style:none;margin:0;padding:0;display:grid;gap:6px;max-height:240px;overflow:auto}
+.list li{display:flex;align-items:center;gap:10px;padding:6px 8px;border-radius:10px;background:var(--bg);font-size:15px}
+.list .n{width:24px;height:24px;border-radius:50%;display:grid;place-items:center;color:#fff;font-size:13px;font-weight:600;flex:none}
+.list .meta{flex:1;font-variant-numeric:tabular-nums}
+.list .w{display:block;color:var(--warn);font-size:13px}
+.list button{min-height:36px;min-width:36px;border:0;background:none;color:var(--mute);font-size:20px;cursor:pointer;border-radius:8px}
+.empty{color:var(--mute);font-size:15px;margin:0}
+.stats{display:flex;gap:16px;font-size:14px;color:var(--mute);margin-top:8px}
+.stats b{color:var(--ink);font-variant-numeric:tabular-nums}
+.note{font-size:13px;color:var(--mute);margin:8px 0 0}
+.msg{font-size:14px;margin:8px 0 0;min-height:1.2em}
+@media(max-width:820px){.wrap{grid-template-columns:1fr}.stage{width:100%}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div>
+    <div style="margin-bottom:12px">
+      <h1>Plan a look for the robot</h1>
+      <p class="sub">Draw on the robot's own view of the mannequin. Each stroke is painted at the real brush width, and the robot follows them in order.</p>
+    </div>
+    <div class="stage" id="stage">
+      <canvas id="bg"></canvas><canvas id="ink"></canvas>
+    </div>
+  </div>
+  <div class="rail">
+    <div class="card">
+      <h2>Product</h2>
+      <div class="tools">
+        <button class="tool blush" data-tool="blush" aria-pressed="true"><i style="background:var(--blush)"></i><span>Blush<small id="bw">18 mm brush</small></span></button>
+        <button class="tool lip" data-tool="lipstick" aria-pressed="false"><i style="background:var(--lip)"></i><span>Lipstick<small id="lw">4 mm tip</small></span></button>
+      </div>
+    </div>
+    <div class="card">
+      <div class="row">
+        <button class="b" id="undo">Undo</button>
+        <button class="b" id="clear">Clear all</button>
+        <button class="b" id="guides" aria-pressed="true">Guides on</button>
+      </div>
+      <div class="row" style="margin-top:8px">
+        <button class="b" id="presetBlush">Add classic blush</button>
+        <button class="b" id="presetLip">Add lip fill</button>
+      </div>
+      <p class="msg" id="clearMsg"></p>
+    </div>
+    <div class="card">
+      <h2>Strokes, in the order the robot paints them</h2>
+      <ul class="list" id="list"></ul>
+      <div class="stats"><span>Strokes <b id="sN">0</b></span><span>Length <b id="sL">0 cm</b></span><span>Robot time <b id="sT">0 s</b></span></div>
+    </div>
+    <div class="card">
+      <h2>Send</h2>
+      <div class="row"><button class="b primary" id="send">Copy look for the robot</button></div>
+      <p class="msg" id="sendMsg"></p>
+      <p class="note" id="sendNote">Open this page from the robot computer to send it directly.</p>
+    </div>
+    <div class="card">
+      <h2>Brush sizes</h2>
+      <label class="sz">Blush brush width (mm)<input type="number" id="szB" min="4" max="40" step="1" value="18"></label>
+      <label class="sz">Lipstick tip width (mm)<input type="number" id="szL" min="1" max="12" step="0.5" value="4"></label>
+      <p class="note">Placeholders until you measure the real brush and lipstick.</p>
+    </div>
+  </div>
+</div>
+<script>
+{
+const REF=__REF__;
+const IMG="data:image/jpeg;base64,__IMG__";
+const $=id=>document.getElementById(id);
+const C={blush:{col:'217,80,122',a:.38,name:'Blush'},lipstick:{col:'168,23,63',a:.8,name:'Lipstick'}};
+const [cx0,cy0,cx1,cy1]=REF.crop, CW=cx1-cx0, CH=cy1-cy0, PX=REF.px_per_mm, L=REF.landmarks;
+let tool='blush', strokes=[], cur=null, guides=true, size={blush:18,lipstick:4}, sendable=false, clearArm=false;
+const img=new Image();img.src=IMG;
+const bg=$('bg'),ink=$('ink'),bctx=bg.getContext('2d'),ictx=ink.getContext('2d');
+
+try{const s=JSON.parse(localStorage.getItem('look-draft')||'null');if(s){strokes=s.strokes||[];size=s.size||size;}}catch(e){}
+$('szB').value=size.blush;$('szL').value=size.lipstick;
+
+function save(){try{localStorage.setItem('look-draft',JSON.stringify({strokes,size}))}catch(e){}}
+function scale(){return bg.width/CW}
+function toImg(e){const r=ink.getBoundingClientRect();return[cx0+(e.clientX-r.left)/r.width*CW,cy0+(e.clientY-r.top)/r.height*CH]}
+function toCv(p){const s=scale();return[(p[0]-cx0)*s,(p[1]-cy0)*s]}
+function poly(ids){return ids.map(i=>L[i])}
+function inside(p,P){let c=false;for(let i=0,j=P.length-1;i<P.length;j=i++){const a=P[i],b=P[j];if((a[1]>p[1])!==(b[1]>p[1])&&p[0]<(b[0]-a[0])*(p[1]-a[1])/(b[1]-a[1])+a[0])c=!c}return c}
+const LIPS=poly(REF.outlines.lips_outer),OVAL=poly(REF.outlines.face_oval),EYES=[poly(REF.outlines.eye_r),poly(REF.outlines.eye_l)];
+function len(pts){let s=0;for(let i=1;i<pts.length;i++)s+=Math.hypot(pts[i][0]-pts[i-1][0],pts[i][1]-pts[i-1][1]);return s/PX}
+
+function check(s){
+  const P=s.points;
+  if(P.some(p=>!inside(p,OVAL)))return 'Leaves the face, the robot will skip those points';
+  if(s.product==='lipstick'){const f=P.filter(p=>inside(p,LIPS)).length/P.length;if(f<0.85)return 'Mostly outside the lips';}
+  if(s.product==='blush'){if(P.some(p=>inside(p,LIPS)))return 'Crosses the lips';if(P.some(p=>EYES.some(E=>inside(p,E))))return 'Too close to the eye';}
+  return '';
+}
+
+function resize(){const r=$('stage').getBoundingClientRect(),d=Math.min(devicePixelRatio||1,2);
+  for(const c of[bg,ink]){c.width=Math.round(r.width*d);c.height=Math.round(r.height*d)}draw()}
+
+function path(ctx,P,s){ctx.beginPath();P.forEach((p,i)=>{const q=toCv(p);i?ctx.lineTo(q[0],q[1]):ctx.moveTo(q[0],q[1])});}
+
+function draw(){
+  const s=scale();bctx.clearRect(0,0,bg.width,bg.height);
+  if(img.complete)bctx.drawImage(img,0,0,bg.width,bg.height);
+  if(guides){bctx.save();bctx.setLineDash([6,6]);bctx.lineWidth=1.5;bctx.strokeStyle='rgba(255,255,255,.55)';
+    for(const P of[OVAL,LIPS,...EYES]){path(bctx,P);bctx.closePath();bctx.stroke()}bctx.restore();}
+  ictx.clearRect(0,0,ink.width,ink.height);
+  const all=cur?[...strokes,cur]:strokes;
+  all.forEach((st,i)=>{const c=C[st.product];ictx.save();ictx.lineCap='round';ictx.lineJoin='round';
+    ictx.lineWidth=st.width_mm*PX*s;ictx.strokeStyle=`rgba(${c.col},${c.a})`;ictx.filter=st.product==='blush'?`blur(${(st.width_mm*PX*s*0.18).toFixed(1)}px)`:'none';
+    path(ictx,st.points);if(st.points.length===1)ictx.lineTo(toCv(st.points[0])[0]+.1,toCv(st.points[0])[1]);ictx.stroke();ictx.restore();
+    if(st!==cur){const q=toCv(st.points[0]);ictx.fillStyle=`rgb(${c.col})`;ictx.beginPath();ictx.arc(q[0],q[1],11*devicePixelRatio,0,7);ictx.fill();
+      ictx.fillStyle='#fff';ictx.font=`600 ${12*devicePixelRatio}px DM Sans,sans-serif`;ictx.textAlign='center';ictx.textBaseline='middle';ictx.fillText(i+1,q[0],q[1]+.5);}
+  });
+  renderList();
+}
+
+function renderList(){
+  const ul=$('list');
+  if(!strokes.length){ul.innerHTML='<li class="empty">No strokes yet. Draw on the face, or add a preset.</li>';}
+  else ul.innerHTML=strokes.map((s,i)=>{const w=check(s);return `<li><span class="n" style="background:rgb(${C[s.product].col})">${i+1}</span><span class="meta">${C[s.product].name}, ${(len(s.points)/10).toFixed(1)} cm${w?`<span class="w">${w}</span>`:''}</span><button aria-label="Delete stroke ${i+1}" data-del="${i}">×</button></li>`}).join('');
+  const tot=strokes.reduce((a,s)=>a+len(s.points),0);
+  $('sN').textContent=strokes.length;$('sL').textContent=(tot/10).toFixed(1)+' cm';
+  $('sT').textContent=Math.round(tot/15+strokes.length*8)+' s';
+  $('undo').disabled=!strokes.length;$('clear').disabled=!strokes.length;$('send').disabled=!strokes.length;
+}
+
+ink.addEventListener('pointerdown',e=>{e.preventDefault();ink.setPointerCapture(e.pointerId);
+  cur={product:tool,width_mm:size[tool],points:[toImg(e)]};draw();});
+ink.addEventListener('pointermove',e=>{if(!cur)return;const p=toImg(e),q=cur.points[cur.points.length-1];
+  if(Math.hypot(p[0]-q[0],p[1]-q[1])>=PX*1.0){cur.points.push(p);draw();}});
+function end(){if(!cur)return;if(len(cur.points)>=3||cur.product==='blush'&&cur.points.length>=1){cur.points=cur.points.map(p=>[+p[0].toFixed(1),+p[1].toFixed(1)]);strokes.push(cur);}cur=null;save();draw();}
+ink.addEventListener('pointerup',end);ink.addEventListener('pointercancel',end);
+
+document.querySelectorAll('.tool').forEach(b=>b.onclick=()=>{tool=b.dataset.tool;document.querySelectorAll('.tool').forEach(x=>x.setAttribute('aria-pressed',x===b));});
+$('undo').onclick=()=>{strokes.pop();save();draw();};
+$('clear').onclick=()=>{if(!clearArm){clearArm=true;$('clear').textContent='Tap again to clear';$('clearMsg').textContent='';setTimeout(()=>{clearArm=false;$('clear').textContent='Clear all'},2500);return;}
+  strokes=[];clearArm=false;$('clear').textContent='Clear all';save();draw();};
+$('guides').onclick=()=>{guides=!guides;$('guides').setAttribute('aria-pressed',guides);$('guides').textContent=guides?'Guides on':'Guides off';draw();};
+$('list').onclick=e=>{const i=e.target.dataset.del;if(i!==undefined){strokes.splice(+i,1);save();draw();}};
+for(const [id,k,lab] of [['szB','blush','bw'],['szL','lipstick','lw']]){$(id).oninput=e=>{const v=parseFloat(e.target.value);if(v>0){size[k]=v;$(lab).textContent=`${v} mm ${k==='blush'?'brush':'tip'}`;save();}};$(lab).textContent=`${size[k]} mm ${k==='blush'?'brush':'tip'}`;}
+
+function lerp(a,b,t){return[a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t]}
+$('presetBlush').onclick=()=>{
+  for(const [c,e] of [[205,116],[425,345]]){const A=L[c],B=L[e],ax=[B[0]-A[0],B[1]-A[1]],n=Math.hypot(...ax),pp=[-ax[1]/n,ax[0]/n];
+    for(const o of[-0.16,0,0.16]){const a=[A[0]-.15*ax[0]+o*n*pp[0],A[1]-.15*ax[1]+o*n*pp[1]],b=[A[0]+.95*ax[0]+o*n*pp[0],A[1]+.95*ax[1]+o*n*pp[1]];
+      const pts=[];for(let t=0;t<=1.0001;t+=1/11)pts.push(lerp(a,b,t).map(v=>+v.toFixed(1)));strokes.push({product:'blush',width_mm:size.blush,points:pts});}}
+  save();draw();};
+function fillPoly(P,w){
+  // back-and-forth sweeps across a lip, staying half a tip-width inside its edge
+  const ys=P.map(p=>p[1]),y0=Math.min(...ys),y1=Math.max(...ys),step=w*0.75,out=[];let flip=false;
+  for(let y=y0+w/2;y<=y1-w/2+1e-6;y+=step){const xs=[];
+    for(let i=0,j=P.length-1;i<P.length;j=i++){const a=P[i],b=P[j];if((a[1]>y)!==(b[1]>y))xs.push(a[0]+(y-a[1])*(b[0]-a[0])/(b[1]-a[1]));}
+    if(xs.length<2)continue;const xa=Math.min(...xs)+w/2,xb=Math.max(...xs)-w/2;if(xb<=xa)continue;
+    const seg=[];for(let x=xa;x<=xb+1e-6;x+=PX)seg.push([x,y]);if(flip)seg.reverse();flip=!flip;out.push(...seg);}
+  return out.map(p=>p.map(v=>+v.toFixed(1)));
+}
+$('presetLip').onclick=()=>{
+  const w=size.lipstick*PX;
+  const upO=[61,185,40,39,37,0,267,269,270,409,291],upI=[308,415,310,311,312,13,82,81,80,191,78];
+  const loO=[291,375,321,405,314,17,84,181,91,146,61],loI=[78,95,88,178,87,14,317,402,318,324,308];
+  for(const P of[[...upO,...upI].map(i=>L[i]),[...loO,...loI].map(i=>L[i])]){const pts=fillPoly(P,w);if(pts.length>1)strokes.push({product:'lipstick',width_mm:size.lipstick,points:pts});}
+  save();draw();};
+
+function look(){return{version:1,created:new Date().toISOString(),reference:{source:REF.source,crop:REF.crop,image_size:REF.image_size,px_per_mm:PX},
+  strokes:strokes.map(s=>({product:s.product,width_mm:s.width_mm,points:s.points}))};}
+$('send').onclick=async()=>{
+  const body=JSON.stringify(look());
+  if(sendable){try{const r=await fetch('look',{method:'POST',headers:{'Content-Type':'application/json'},body});
+      $('sendMsg').textContent=r.ok?`Sent ${strokes.length} strokes to the robot.`:'The robot computer refused the look ('+r.status+').';return;}
+    catch(e){$('sendMsg').textContent='Could not reach the robot computer.';return;}}
+  try{await navigator.clipboard.writeText(body);$('sendMsg').textContent='Look copied. Paste it into look.json on the robot computer.';}
+  catch(e){$('sendMsg').textContent='Copy was blocked by the browser.';}
+};
+fetch('ping').then(r=>r.ok?r.text():'').then(t=>{if(t.trim()==='makeup-robot'){sendable=true;$('send').textContent='Send to robot';$('sendNote').textContent='Connected to the robot computer.';}}).catch(()=>{});
+
+img.onload=draw;new ResizeObserver(resize).observe($('stage'));
+}
+</script>
+</body>
+</html>
